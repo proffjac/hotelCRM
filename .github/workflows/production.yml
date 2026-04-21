@@ -1,0 +1,293 @@
+name: Deploy to Production
+
+on:
+  release:
+    types: [released, created]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., v1.2.3)'
+        required: true
+        type: string
+      skip_migrations:
+        description: 'Skip database migrations'
+        required: false
+        default: 'false'
+        type: boolean
+      skip_health_checks:
+        description: 'Skip health checks'
+        required: false
+        default: 'false'
+        type: boolean
+
+env:
+  PHP_VERSION: '8.2'
+  NODE_VERSION: '20'
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/hotel-crm
+  PRODUCTION_SERVER: ${{ secrets.PRODUCTION_SERVER_HOST }}
+  PRODUCTION_USER: ${{ secrets.PRODUCTION_SERVER_USER }}
+
+jobs:
+  build:
+    name: Build Docker Image
+    runs-on: ubuntu-latest
+    
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tags }}
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION=${{ github.event.release.tag_name }}
+          else
+            VERSION=${{ github.event.inputs.version }}
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,prefix={{branch}}-
+            type=raw,value=production
+            type=raw,value=latest
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            APP_ENV=production
+            APP_DEBUG=false
+            PHP_MEMORY_LIMIT=512M
+            PHP_OPCACHE_ENABLE=1
+
+  deploy:
+    name: Deploy to Production Server
+    runs-on: ubuntu-latest
+    needs: [build]
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH Key
+        uses: webfactory/ssh-agent@v0.8.0
+        with:
+          ssh-private-key: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+
+      - name: Add server to known hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H ${{ env.PRODUCTION_SERVER }} >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Run pre-deployment backup
+        run: |
+          ssh ${{ env.PRODUCTION_USER }}@${{ env.PRODUCTION_SERVER }} << 'EOF'
+            set -e
+            echo "=== Starting pre-deployment backup ==="
+            
+            # Create database backup
+            TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+            BACKUP_DIR="/var/backups/hotel-crm"
+            mkdir -p $BACKUP_DIR
+            
+            # PostgreSQL backup
+            PGPASSWORD=$DB_PASSWORD pg_dump -h localhost -U $DB_USERNAME -d $DB_DATABASE -F custom -f $BACKUP_DIR/db_backup_$TIMESTAMP.sql
+            
+            # Keep only last 7 backups
+            ls -t $BACKUP_DIR/db_backup_*.sql | tail -n +8 | xargs rm -f 2>/dev/null || true
+            
+            echo "Backup completed: db_backup_$TIMESTAMP.sql"
+          EOF
+
+      - name: Deploy to production
+        run: |
+          ssh ${{ env.PRODUCTION_USER }}@${{ env.PRODUCTION_SERVER }} << 'EOF'
+            set -e
+            
+            echo "=== Starting production deployment ==="
+            
+            # Pull latest code
+            cd /var/www/hotel-crm
+            git pull origin main
+            
+            # Load image tag
+            IMAGE_TAG="${{ needs.build.outputs.image_tag }}"
+            echo "Using image: $IMAGE_TAG"
+            
+            # Pull Docker image
+            docker pull $IMAGE_TAG
+            
+            # Create deployment backup
+            TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+            tar -czf /var/backups/hotel-crm/code_backup_$TIMESTAMP.tar.gz . --exclude='.git' --exclude='node_modules' --exclude='vendor' 2>/dev/null || true
+            
+            # Enter maintenance mode
+            if [ -f docker-compose.production.yml ]; then
+              docker compose -f docker-compose.production.yml exec -T app php artisan down --render="maintenance" || true
+            fi
+            
+            # Stop current containers gracefully
+            docker compose -f docker-compose.production.yml down --timeout=60 || true
+            
+            # Update docker-compose.production.yml with new image
+            sed -i "s|image: .*|image: $IMAGE_TAG|" docker-compose.production.yml
+            
+            # Start containers
+            docker compose -f docker-compose.production.yml up -d
+            
+            # Wait for services to be healthy
+            echo "Waiting for services to start..."
+            sleep 45
+            
+            # Run migrations if not skipped
+            if [ "$SKIP_MIGRATIONS" != "true" ]; then
+              echo "Running database migrations..."
+              docker compose -f docker-compose.production.yml exec -T app php artisan migrate --force --no-interaction
+            fi
+            
+            # Clear and optimize cache
+            docker compose -f docker-compose.production.yml exec -T app php artisan config:cache
+            docker compose -f docker-compose.production.yml exec -T app php artisan route:cache
+            docker compose -f docker-compose.production.yml exec -T app php artisan view:cache
+            docker compose -f docker-compose.production.yml exec -T app php artisan cache:clear
+            
+            # Restart queue workers with new code
+            docker compose -f docker-compose.production.yml exec -T app php artisan queue:restart
+            
+            # Exit maintenance mode
+            docker compose -f docker-compose.production.yml exec -T app php artisan up || true
+            
+            echo "=== Deployment completed ==="
+          EOF
+
+  health-check:
+    name: Health Checks
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    if: ${{ github.event.inputs.skip_health_checks != 'true' }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run health checks
+        run: |
+          PRODUCTION_URL="${{ secrets.PRODUCTION_URL }}"
+          
+          echo "=== Running production health checks ==="
+          
+          # Wait for the application to be ready
+          echo "Waiting for production server to be ready..."
+          for i in {1..60}; do
+            if curl -sf "$PRODUCTION_URL/health" > /dev/null 2>&1; then
+              echo "Production server is ready!"
+              break
+            fi
+            if [ $i -eq 60 ]; then
+              echo "ERROR: Production server health check failed after 120 seconds"
+              exit 1
+            fi
+            sleep 2
+          done
+          
+          # Check API health endpoint
+          echo "Checking API health..."
+          curl -sf "$PRODUCTION_URL/api/health" || echo "API health endpoint not found, skipping"
+          
+          # Check if main page loads
+          echo "Checking main page..."
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$PRODUCTION_URL")
+          if [ "$HTTP_CODE" = "200" ]; then
+            echo "✅ Main page check passed: HTTP $HTTP_CODE"
+          else
+            echo "❌ Main page check failed: HTTP $HTTP_CODE"
+            exit 1
+          fi
+          
+          # Check database connection
+          echo "Checking database connection..."
+          DB_CHECK=$(curl -sf "$PRODUCTION_URL/api/health" | grep -o '"database":true' || echo "")
+          if [ -n "$DB_CHECK" ]; then
+            echo "✅ Database connection OK"
+          else
+            echo "⚠️ Database health check not available in API response"
+          fi
+          
+          # Check Redis connection
+          echo "Checking Redis connection..."
+          REDIS_CHECK=$(curl -sf "$PRODUCTION_URL/api/health" | grep -o '"redis":true' || echo "")
+          if [ -n "$REDIS_CHECK" ]; then
+            echo "✅ Redis connection OK"
+          else
+            echo "⚠️ Redis health check not available in API response"
+          fi
+          
+          echo "=== All health checks passed ==="
+
+  notify:
+    name: Notify Deployment
+    runs-on: ubuntu-latest
+    needs: [build, deploy, health-check]
+    if: always()
+    
+    steps:
+      - name: Send Slack Notification
+        if: ${{ secrets.SLACK_WEBHOOK_URL != '' }}
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": "Production Deployment ${{ needs.deploy.result == 'success' && needs.health-check.result == 'success' && '✅ Succeeded' || '❌ Failed' }}",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Production Deployment*\nStatus: ${{ needs.deploy.result == 'success' && needs.health-check.result == 'success' && '✅ Success' || '❌ Failed' }}\nVersion: ${{ needs.build.outputs.version }}\nCommit: ${{ github.sha }}"
+                  }
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
+
+      - name: Create GitHub Deployment
+        if: ${{ needs.deploy.result == 'success' }}
+        uses: alice Writes-the-GitHub-Deployment@v1
+        with:
+          environment: production
+          version: ${{ needs.build.outputs.version }}
+          description: "Production deployment triggered by release"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

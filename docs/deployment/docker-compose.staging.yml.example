@@ -1,0 +1,191 @@
+version: '3.8'
+
+# Hotel CRM - Staging Environment
+# Copy this file to docker-compose.staging.yml and configure as needed
+
+services:
+  app:
+    image: ghcr.io/your-org/hotel-crm:staging
+    container_name: hotel-crm-staging-app
+    restart: unless-stopped
+    environment:
+      - APP_ENV=staging
+      - APP_DEBUG=true
+      - APP_URL=https://staging.hotel-crm.com
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_DATABASE=hotel_crm_staging
+      - DB_USERNAME=hotel_crm
+      - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - REDIS_PORT=6379
+      - CACHE_DRIVER=redis
+      - SESSION_DRIVER=redis
+      - QUEUE_CONNECTION=redis
+      - BROADCAST_CONNECTION=reverb
+      - LOG_CHANNEL=daily
+      - LOG_LEVEL=debug
+    volumes:
+      - hotel_crm_staging_storage:/var/www/storage
+      - hotel_crm_staging_cache:/var/www/bootstrap/cache
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - hotel-crm-staging
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'php-fpm' > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: hotel-crm-staging-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - hotel_crm_staging_storage:/var/www/storage:ro
+      - hotel_crm_staging_logs:/var/log/nginx:rw
+    depends_on:
+      - app
+    networks:
+      - hotel-crm-staging
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  db:
+    image: postgres:15-alpine
+    container_name: hotel-crm-staging-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=hotel_crm_staging
+      - POSTGRES_USER=hotel_crm
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+    volumes:
+      - postgres_staging_data:/var/lib/postgresql/data
+    networks:
+      - hotel-crm-staging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hotel_crm -d hotel_crm_staging"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: hotel-crm-staging-redis
+    restart: unless-stopped
+    command: >
+      sh -c 'redis-server --appendonly yes
+             --requirepass ${REDIS_PASSWORD}
+             --maxmemory 256mb
+             --maxmemory-policy allkeys-lru'
+    volumes:
+      - redis_staging_data:/data
+    networks:
+      - hotel-crm-staging
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  queue:
+    image: ghcr.io/your-org/hotel-crm:staging
+    container_name: hotel-crm-staging-queue
+    restart: unless-stopped
+    command: php artisan queue:work --sleep=3 --tries=3 --max-time=3600
+    environment:
+      - APP_ENV=staging
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_DATABASE=hotel_crm_staging
+      - DB_USERNAME=hotel_crm
+      - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - QUEUE_CONNECTION=redis
+    volumes:
+      - hotel_crm_staging_storage:/var/www/storage
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - hotel-crm-staging
+
+  scheduler:
+    image: ghcr.io/your-org/hotel-crm:staging
+    container_name: hotel-crm-staging-scheduler
+    restart: unless-stopped
+    command: >
+      sh -c "echo '* * * * * php /var/www/artisan schedule:run >> /dev/null 2>&1' >> /etc/crontabs/root && cron -f"
+    environment:
+      - APP_ENV=staging
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - REDIS_HOST=redis
+    volumes:
+      - hotel_crm_staging_storage:/var/www/storage
+    depends_on:
+      - db
+      - redis
+    networks:
+      - hotel-crm-staging
+
+  reverb:
+    image: ghcr.io/your-org/hotel-crm:staging
+    container_name: hotel-crm-staging-reverb
+    restart: unless-stopped
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    environment:
+      - APP_ENV=staging
+      - REVERB_HOST=0.0.0.0
+      - REVERB_PORT=8080
+      - REVERB_SCHEME=ws
+      - REVERB_APP_KEY=${REVERB_APP_KEY:-hotel-crm-staging}
+      - REVERB_APP_ID=hotel-crm
+      - REVERB_APP_SECRET=${REVERB_APP_SECRET:-hotel-crm-secret}
+      - REVERB_SERVER=reverb
+    ports:
+      - "8080:8080"
+    volumes:
+      - hotel_crm_staging_storage:/var/www/storage
+    depends_on:
+      - redis
+    networks:
+      - hotel-crm-staging
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'reverb:start' > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  hotel-crm-staging:
+    driver: bridge
+
+volumes:
+  postgres_staging_data:
+    driver: local
+  redis_staging_data:
+    driver: local
+  hotel_crm_staging_storage:
+    driver: local
+  hotel_crm_staging_cache:
+    driver: local
+  hotel_crm_staging_logs:
+    driver: local

@@ -1,0 +1,1746 @@
+openapi: 3.0.3
+info:
+  title: Hotel CRM API
+  description: |
+    RESTful API for Hotel CRM System
+    
+    ## Authentication
+    This API supports multiple authentication methods:
+    - **Laravel Sanctum**: For SPA applications (Bearer tokens)
+    - **Laravel Passport**: For OAuth 2.0 (mobile applications)
+    - **API Keys**: For webhook integrations
+    
+    ## Rate Limiting
+    - Default: 60 requests per minute
+    - Extended: 300 requests per minute for specific endpoints
+    - Webhooks: 100 requests per minute
+    
+    ## Graceful Mode
+    Pass `graceful=true` parameter to receive raw data without response wrapper.
+  version: 1.0.0
+  contact:
+    name: Hotel CRM Support
+    email: support@hotelcrm.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.hotelcrm.com/api/v1
+    description: Production server
+  - url: https://staging-api.hotelcrm.com/api/v1
+    description: Staging server
+  - url: http://localhost/api/v1
+    description: Local development
+
+tags:
+  - name: Authentication
+    description: User authentication and authorization
+  - name: Bookings
+    description: Booking management operations
+  - name: Guests
+    description: Guest management operations
+  - name: Rooms
+    description: Room and category management
+  - name: Invoices
+    description: Invoice and payment management
+  - name: Communications
+    description: Guest communication management
+  - name: Reports
+    description: Report generation and retrieval
+  - name: Staff
+    description: Staff management
+  - name: Users
+    description: User administration
+
+paths:
+  # Authentication
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a new user
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  example: John Doe
+                email:
+                  type: string
+                  format: email
+                  example: john@example.com
+                password:
+                  type: string
+                  format: password
+                  minLength: 8
+                  example: password123
+                password_confirmation:
+                  type: string
+                  example: password123
+                phone:
+                  type: string
+                  example: "+7 999 123-45-67"
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Login user
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: john@example.com
+                password:
+                  type: string
+                  format: password
+                  example: password123
+                device_name:
+                  type: string
+                  example: "iPhone 15"
+                use_passport:
+                  type: boolean
+                  description: Use Passport tokens for mobile apps
+                  default: false
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Logout user
+      operationId: logoutUser
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revoke_all:
+                  type: boolean
+                  description: Revoke all tokens
+                  default: false
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Get current user
+      operationId: getCurrentUser
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/refresh-token:
+    post:
+      tags: [Authentication]
+      summary: Refresh access token
+      operationId: refreshToken
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Token refreshed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      access_token:
+                        type: string
+                      token_type:
+                        type: string
+                        example: Bearer
+
+  /auth/forgot-password:
+    post:
+      tags: [Authentication]
+      summary: Send password reset link
+      operationId: forgotPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: john@example.com
+      responses:
+        '200':
+          description: Reset link sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /auth/reset-password:
+    post:
+      tags: [Authentication]
+      summary: Reset password
+      operationId: resetPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, token, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                token:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                password_confirmation:
+                  type: string
+      responses:
+        '200':
+          description: Password reset successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # Bookings
+  /bookings:
+    get:
+      tags: [Bookings]
+      summary: List all bookings
+      operationId: listBookings
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, confirmed, checked_in, checked_out, cancelled]
+        - name: check_in_date
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: check_out_date
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: guest_id
+          in: query
+          schema:
+            type: integer
+        - name: room_id
+          in: query
+          schema:
+            type: integer
+        - name: sort
+          in: query
+          schema:
+            type: string
+            default: created_at
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: List of bookings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Booking'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+                  links:
+                    $ref: '#/components/schemas/PaginationLinks'
+
+    post:
+      tags: [Bookings]
+      summary: Create a new booking
+      operationId: createBooking
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingCreate'
+      responses:
+        '201':
+          description: Booking created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Booking'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /bookings/{id}:
+    get:
+      tags: [Bookings]
+      summary: Get booking by ID
+      operationId: getBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Booking details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Booking'
+        '404':
+          description: Booking not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    put:
+      tags: [Bookings]
+      summary: Update booking
+      operationId: updateBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingUpdate'
+      responses:
+        '200':
+          description: Booking updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Booking'
+
+    delete:
+      tags: [Bookings]
+      summary: Delete booking
+      operationId: deleteBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Booking deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /bookings/{id}/check-in:
+    post:
+      tags: [Bookings]
+      summary: Check in guest
+      operationId: checkInBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                actual_check_in:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Check in successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Booking'
+
+  /bookings/{id}/check-out:
+    post:
+      tags: [Bookings]
+      summary: Check out guest
+      operationId: checkOutBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                actual_check_out:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Check out successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Booking'
+
+  /bookings/{id}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Cancel booking
+      operationId: cancelBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Booking cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Booking'
+
+  # Guests
+  /guests:
+    get:
+      tags: [Guests]
+      summary: List all guests
+      operationId: listGuests
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: search
+          in: query
+          schema:
+            type: string
+          description: Search by name, email, or phone
+        - name: loyalty_tier
+          in: query
+          schema:
+            type: string
+            enum: [bronze, silver, gold, platinum]
+      responses:
+        '200':
+          description: List of guests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Guest'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+
+    post:
+      tags: [Guests]
+      summary: Create a new guest
+      operationId: createGuest
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuestCreate'
+      responses:
+        '201':
+          description: Guest created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Guest'
+
+  /guests/{id}:
+    get:
+      tags: [Guests]
+      summary: Get guest by ID
+      operationId: getGuest
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Guest details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Guest'
+
+    put:
+      tags: [Guests]
+      summary: Update guest
+      operationId: updateGuest
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuestUpdate'
+      responses:
+        '200':
+          description: Guest updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Guest'
+
+    delete:
+      tags: [Guests]
+      summary: Delete guest
+      operationId: deleteGuest
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Guest deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /guests/{id}/merge:
+    post:
+      tags: [Guests]
+      summary: Merge guests
+      operationId: mergeGuests
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: Primary guest ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [secondary_guest_id]
+              properties:
+                secondary_guest_id:
+                  type: integer
+                  description: Guest ID to merge into primary
+      responses:
+        '200':
+          description: Guests merged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Guest'
+
+  # Rooms
+  /rooms:
+    get:
+      tags: [Rooms]
+      summary: List all rooms
+      operationId: listRooms
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [available, occupied, maintenance, cleaning]
+        - name: category_id
+          in: query
+          schema:
+            type: integer
+        - name: floor
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: List of rooms
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Room'
+
+    post:
+      tags: [Rooms]
+      summary: Create a new room
+      operationId: createRoom
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomCreate'
+      responses:
+        '201':
+          description: Room created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Room'
+
+  /rooms/{id}:
+    get:
+      tags: [Rooms]
+      summary: Get room by ID
+      operationId: getRoom
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Room details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Room'
+
+    put:
+      tags: [Rooms]
+      summary: Update room
+      operationId: updateRoom
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomUpdate'
+      responses:
+        '200':
+          description: Room updated
+
+    delete:
+      tags: [Rooms]
+      summary: Delete room
+      operationId: deleteRoom
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Room deleted
+
+  /rooms/{id}/availability:
+    get:
+      tags: [Rooms]
+      summary: Check room availability
+      operationId: checkRoomAvailability
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: check_in
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: check_out
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Room availability status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      available:
+                        type: boolean
+                      conflicting_bookings:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Booking'
+
+  # Invoices
+  /invoices:
+    get:
+      tags: [Invoices]
+      summary: List all invoices
+      operationId: listInvoices
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, paid, overdue, cancelled, refunded]
+        - name: booking_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: List of invoices
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invoice'
+
+    post:
+      tags: [Invoices]
+      summary: Create a new invoice
+      operationId: createInvoice
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceCreate'
+      responses:
+        '201':
+          description: Invoice created
+
+  /invoices/{id}:
+    get:
+      tags: [Invoices]
+      summary: Get invoice by ID
+      operationId: getInvoice
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Invoice details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+
+  /invoices/{id}/pay:
+    post:
+      tags: [Invoices]
+      summary: Mark invoice as paid
+      operationId: payInvoice
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                payment_method:
+                  type: string
+                  enum: [cash, card, bank_transfer]
+                transaction_id:
+                  type: string
+      responses:
+        '200':
+          description: Invoice marked as paid
+
+  /invoices/{id}/refund:
+    post:
+      tags: [Invoices]
+      summary: Refund invoice
+      operationId: refundInvoice
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Invoice refunded
+
+  # Communications
+  /communications:
+    get:
+      tags: [Communications]
+      summary: List all communications
+      operationId: listCommunications
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [email, sms, push]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, queued, sent, delivered, failed]
+      responses:
+        '200':
+          description: List of communications
+
+    post:
+      tags: [Communications]
+      summary: Create and send communication
+      operationId: createCommunication
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommunicationCreate'
+      responses:
+        '201':
+          description: Communication created and queued
+
+  /communications/templates:
+    get:
+      tags: [Communications]
+      summary: List communication templates
+      operationId: listTemplates
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of templates
+
+  # Reports
+  /reports:
+    get:
+      tags: [Reports]
+      summary: List all reports
+      operationId: listReports
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [occupancy, revenue, guest, booking]
+      responses:
+        '200':
+          description: List of reports
+
+    post:
+      tags: [Reports]
+      summary: Generate a new report
+      operationId: generateReport
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  enum: [occupancy, revenue, guest, booking]
+                date_from:
+                  type: string
+                  format: date
+                date_to:
+                  type: string
+                  format: date
+                filters:
+                  type: object
+      responses:
+        '201':
+          description: Report generation started
+
+  /reports/{id}:
+    get:
+      tags: [Reports]
+      summary: Get report by ID
+      operationId: getReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Report details
+
+  /reports/{id}/download:
+    get:
+      tags: [Reports]
+      summary: Download report
+      operationId: downloadReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [pdf, excel, csv]
+            default: pdf
+      responses:
+        '200':
+          description: Report file download
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Enter your Sanctum token
+
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key for webhook integrations
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        default: 1
+        minimum: 1
+      description: Page number
+
+    PerPage:
+      name: per_page
+      in: query
+      schema:
+        type: integer
+        default: 15
+        minimum: 1
+        maximum: 100
+      description: Items per page
+
+    BookingId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+
+  schemas:
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Operation successful
+        data:
+          type: object
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Validation failed
+            details:
+              type: object
+              additionalProperties: true
+
+    AuthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Login successful
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            access_token:
+              type: string
+            token_type:
+              type: string
+              example: Bearer
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        avatar:
+          type: string
+          nullable: true
+        is_active:
+          type: boolean
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    Booking:
+      type: object
+      properties:
+        id:
+          type: integer
+        booking_number:
+          type: string
+        guest_id:
+          type: integer
+        guest:
+          $ref: '#/components/schemas/Guest'
+        room_id:
+          type: integer
+        room:
+          $ref: '#/components/schemas/Room'
+        check_in_date:
+          type: string
+          format: date
+        check_out_date:
+          type: string
+          format: date
+        actual_check_in:
+          type: string
+          format: date-time
+          nullable: true
+        actual_check_out:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [pending, confirmed, checked_in, checked_out, cancelled]
+        total_amount:
+          type: number
+          format: decimal
+        currency:
+          type: string
+          default: RUB
+        notes:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    BookingCreate:
+      type: object
+      required: [guest_id, room_id, check_in_date, check_out_date]
+      properties:
+        guest_id:
+          type: integer
+        room_id:
+          type: integer
+        check_in_date:
+          type: string
+          format: date
+        check_out_date:
+          type: string
+          format: date
+        adults:
+          type: integer
+          default: 1
+        children:
+          type: integer
+          default: 0
+        total_amount:
+          type: number
+          format: decimal
+        notes:
+          type: string
+
+    BookingUpdate:
+      type: object
+      properties:
+        check_in_date:
+          type: string
+          format: date
+        check_out_date:
+          type: string
+          format: date
+        room_id:
+          type: integer
+        adults:
+          type: integer
+        children:
+          type: integer
+        notes:
+          type: string
+
+    Guest:
+      type: object
+      properties:
+        id:
+          type: integer
+        first_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        date_of_birth:
+          type: string
+          format: date
+          nullable: true
+        nationality:
+          type: string
+        passport_number:
+          type: string
+          nullable: true
+        loyalty_tier:
+          type: string
+          enum: [bronze, silver, gold, platinum]
+        loyalty_points:
+          type: integer
+        preferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/GuestPreference'
+        allergies:
+          type: array
+          items:
+            $ref: '#/components/schemas/GuestAllergy'
+        created_at:
+          type: string
+          format: date-time
+
+    GuestCreate:
+      type: object
+      required: [first_name, last_name, email]
+      properties:
+        first_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        date_of_birth:
+          type: string
+          format: date
+        nationality:
+          type: string
+        passport_number:
+          type: string
+        preferences:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              value:
+                type: string
+        allergies:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              severity:
+                type: string
+                enum: [low, medium, high]
+
+    GuestUpdate:
+      type: object
+      properties:
+        first_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        date_of_birth:
+          type: string
+          format: date
+        nationality:
+          type: string
+        passport_number:
+          type: string
+
+    GuestPreference:
+      type: object
+      properties:
+        id:
+          type: integer
+        key:
+          type: string
+        value:
+          type: string
+
+    GuestAllergy:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        severity:
+          type: string
+
+    Room:
+      type: object
+      properties:
+        id:
+          type: integer
+        room_number:
+          type: string
+        floor:
+          type: integer
+        status:
+          type: string
+          enum: [available, occupied, maintenance, cleaning]
+        category_id:
+          type: integer
+        category:
+          $ref: '#/components/schemas/RoomCategory'
+        base_price:
+          type: number
+          format: decimal
+        capacity:
+          type: integer
+        amenities:
+          type: array
+          items:
+            type: string
+        images:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              url:
+                type: string
+              is_primary:
+                type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    RoomCreate:
+      type: object
+      required: [room_number, floor, category_id]
+      properties:
+        room_number:
+          type: string
+        floor:
+          type: integer
+        category_id:
+          type: integer
+        base_price:
+          type: number
+          format: decimal
+        capacity:
+          type: integer
+        amenities:
+          type: array
+          items:
+            type: string
+
+    RoomUpdate:
+      type: object
+      properties:
+        room_number:
+          type: string
+        floor:
+          type: integer
+        category_id:
+          type: integer
+        base_price:
+          type: number
+          format: decimal
+        capacity:
+          type: integer
+        status:
+          type: string
+          enum: [available, occupied, maintenance, cleaning]
+        amenities:
+          type: array
+          items:
+            type: string
+
+    RoomCategory:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        code:
+          type: string
+        description:
+          type: string
+        base_price:
+          type: number
+          format: decimal
+        capacity:
+          type: integer
+        amenities:
+          type: array
+          items:
+            type: string
+
+    Invoice:
+      type: object
+      properties:
+        id:
+          type: integer
+        invoice_number:
+          type: string
+        booking_id:
+          type: integer
+        guest_id:
+          type: integer
+        amount:
+          type: number
+          format: decimal
+        tax_amount:
+          type: number
+          format: decimal
+        total_amount:
+          type: number
+          format: decimal
+        status:
+          type: string
+          enum: [pending, paid, overdue, cancelled, refunded]
+        due_date:
+          type: string
+          format: date
+        paid_at:
+          type: string
+          format: date-time
+          nullable: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceItem'
+        created_at:
+          type: string
+          format: date-time
+
+    InvoiceCreate:
+      type: object
+      required: [booking_id]
+      properties:
+        booking_id:
+          type: integer
+        due_date:
+          type: string
+          format: date
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              description:
+                type: string
+              quantity:
+                type: number
+              unit_price:
+                type: number
+                format: decimal
+              tax_rate:
+                type: number
+                format: decimal
+
+    InvoiceItem:
+      type: object
+      properties:
+        id:
+          type: integer
+        description:
+          type: string
+        quantity:
+          type: number
+        unit_price:
+          type: number
+          format: decimal
+        tax_rate:
+          type: number
+          format: decimal
+        total:
+          type: number
+          format: decimal
+
+    CommunicationCreate:
+      type: object
+      required: [guest_id, type, subject, content]
+      properties:
+        guest_id:
+          type: integer
+        type:
+          type: string
+          enum: [email, sms, push]
+        subject:
+          type: string
+        content:
+          type: string
+        template_id:
+          type: integer
+        scheduled_at:
+          type: string
+          format: date-time
+
+    PaginationMeta:
+      type: object
+      properties:
+        current_page:
+          type: integer
+        from:
+          type: integer
+          nullable: true
+        last_page:
+          type: integer
+        per_page:
+          type: integer
+        to:
+          type: integer
+          nullable: true
+        total:
+          type: integer
+
+    PaginationLinks:
+      type: object
+      properties:
+        first:
+          type: string
+        last:
+          type: string
+        prev:
+          type: string
+          nullable: true
+        next:
+          type: string
+          nullable: true

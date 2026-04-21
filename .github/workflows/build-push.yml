@@ -1,0 +1,84 @@
+name: Build and Push Docker Images
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: false
+        type: string
+        default: 'production'
+      app_env:
+        required: false
+        type: string
+        default: 'production'
+      app_debug:
+        required: false
+        type: string
+        default: 'false'
+    outputs:
+      image_tag:
+        description: "Docker image tag"
+        value: ${{ steps.meta.outputs.tags }}
+      image_digest:
+        description: "Docker image digest"
+        value: ${{ steps.build.outputs.digest }}
+
+env:
+  PHP_VERSION: '8.2'
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/hotel-crm
+
+jobs:
+  build:
+    name: Build and Push Image
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for ${{ inputs.environment }}
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix={{branch}}-
+            type=raw,value=${{ inputs.environment }}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            APP_ENV=${{ inputs.app_env }}
+            APP_DEBUG=${{ inputs.app_debug }}
+            PHP_MEMORY_LIMIT=256M
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Generate digest summary
+        run: |
+          echo "## Docker Image Built" >> $GITHUB_STEP_SUMMARY
+          echo "**Registry:** ${{ env.REGISTRY }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Image:** ${{ env.IMAGE_NAME }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Tags:** ${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Digest:** ${{ steps.build.outputs.digest }}" >> $GITHUB_STEP_SUMMARY

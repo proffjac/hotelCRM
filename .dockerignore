@@ -1,0 +1,96 @@
+# Git
+.git
+.gitignore
+.gitattributes
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Development files
+.env
+.env.*
+.env.local
+.phpunit.result.cache
+.php-cs-fixer.cache
+.phpintel
+phalcon
+
+# Documentation
+docs/
+*.md
+LICENSE
+
+# CI/CD
+.github/
+.gitlab-ci.yml
+.travis.yml
+Jenkinsfile
+Makefile
+ansible/
+
+# Tests
+tests/
+phpunit.xml
+phpunit.xml.dist
+.dusk-cache/
+ Coverage/
+
+# Frontend (compiled separately)
+node_modules/
+npm-debug.log
+yarn-error.log
+package-lock.json
+yarn.lock
+
+# Docker
+docker/
+Dockerfile
+docker-compose*.yml
+.dockerignore
+
+# Logs and caches
+storage/logs/*
+!storage/logs/.gitkeep
+storage/debugbar/
+storage/clockwork/
+*.log
+
+# Cache
+bootstrap/cache/*
+!bootstrap/cache/.gitkeep
+bootstrap/cache/*.php
+
+# Uploads and user files
+storage/app/uploads/
+storage/app/public/uploads/
+!storage/app/public/uploads/.gitkeep
+
+# Node modules for server-side (if any)
+node_modules/
+
+# Elasticsearch data
+elasticsearch/data/
+
+# Database dumps
+*.sql
+*.dump
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Sensitive files
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Temporary files
+tmp/
+temp/
+cache/

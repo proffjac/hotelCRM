@@ -1,0 +1,87 @@
+# Production PHP Dockerfile - Multi-stage build for optimized image
+FROM php:8.2-fpm-alpine AS builder
+
+# Install build dependencies
+RUN apk add --no-cache \
+    build-base \
+    postgresql-dev \
+    libzip-dev \
+    oniguruma-dev \
+    libxml2-dev \
+    imagemagick-dev \
+    && rm -rf /var/cache/apk/*
+
+# Install PHP extensions
+RUN docker-php-ext-configure pdo_pgsql \
+    && docker-php-ext-install -j$(nproc) \
+    pdo_pgsql \
+    mbstring \
+    xml \
+    zip \
+    bcmath \
+    opcache \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
+    && pecl install imagick \
+    && docker-php-ext-enable imagick
+
+# Production stage
+FROM php:8.2-fpm-alpine AS production
+
+# Install runtime dependencies only
+RUN apk add --no-cache \
+    postgresql-client \
+    libzip \
+    oniguruma \
+    libxml2 \
+    imagemagick \
+    fcgi \
+    && rm -rf /var/cache/apk/*
+
+# Install Composer
+COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+
+# Create www-data user with fixed UID/GID for volume mounts
+RUN addgroup -g 1000 -S www-data \
+    && adduser -u 1000 -S www-data -G www-data -D
+
+# Set working directory
+WORKDIR /var/www
+
+# Copy application from builder
+COPY --from=builder /usr/local/lib/php/extensions /usr/local/lib/php/extensions
+COPY --from=builder /usr/local/bin/php* /usr/local/bin/
+COPY --from=builder /usr/bin/composer /usr/bin/composer
+
+# Copy application files
+COPY --chown=www-data:www-data . /var/www
+
+# Create directories with proper permissions
+RUN mkdir -p /var/www/storage/logs \
+    /var/www/storage/framework/cache \
+    /var/www/storage/framework/sessions \
+    /var/www/storage/framework/views \
+    /var/www/storage/app/public \
+    /var/www/bootstrap/cache \
+    /var/www/public \
+    /run \
+    && chown -R www-data:www-data /var/www/storage /var/www/bootstrap/cache
+
+# Set directory permissions
+RUN chmod -R 755 /var/www/storage /var/www/bootstrap/cache
+
+# Copy entrypoint script
+COPY docker/app/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+USER www-data
+
+# Expose port 9000 (PHP-FPM)
+EXPOSE 9000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD pgrep -f "php-fpm: master" > /dev/null || exit 1
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["php-fpm"]

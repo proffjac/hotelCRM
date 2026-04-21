@@ -1,0 +1,7 @@
+# Laravel database directory
+# Keep .gitkeep files but ignore everything else
+*.sqlite
+*.db
+*.log
+**/*.md
+!.gitkeep

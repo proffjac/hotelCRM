@@ -1,0 +1,209 @@
+version: '3.8'
+
+services:
+  # PHP Application + Nginx
+  app:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    container_name: hotel-crm-app
+    restart: unless-stopped
+    volumes:
+      - ./:/var/www
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    environment:
+      - PHP_MEMORY_LIMIT=256M
+      - PHP_MAX_EXECUTION_TIME=300
+      - PHP_POST_MAX_SIZE=100M
+      - PHP_UPLOAD_MAX_FILESIZE=100M
+    depends_on:
+      - mysql
+      - redis
+    networks:
+      - hotel-crm-network
+    healthcheck:
+      test: ["CMD", "php-fpm", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Nginx Web Server
+  nginx:
+    build:
+      context: ./docker/nginx
+      dockerfile: Dockerfile
+    container_name: hotel-crm-nginx
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-80}:80"
+    volumes:
+      - ./:/var/www
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./storage/logs:/var/log/nginx
+    depends_on:
+      - app
+    networks:
+      - hotel-crm-network
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # PostgreSQL Database
+  mysql:
+    image: postgres:15-alpine
+    container_name: hotel-crm-mysql
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-hotel_crm}
+      POSTGRES_USER: ${DB_USERNAME:-hotel_crm}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.utf8"
+    volumes:
+      - mysql_data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    networks:
+      - hotel-crm-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-hotel_crm} -d ${DB_DATABASE:-hotel_crm}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache & Sessions
+  redis:
+    image: redis:7-alpine
+    container_name: hotel-crm-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    networks:
+      - hotel-crm-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Elasticsearch Search Engine
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: hotel-crm-elasticsearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=${ELASTICSEARCH_SECURITY_ENABLED:-false}
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - cluster.name=hotel-crm-cluster
+      - node.name=hotel-crm-node-1
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
+      - "${ELASTICSEARCH_TRANSPORT_PORT:-9300}:9300"
+    networks:
+      - hotel-crm-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -q '\"status\":\"green\"\\|\"status\":\"yellow\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Queue Worker (Laravel Queue)
+  queue:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    container_name: hotel-crm-queue
+    restart: unless-stopped
+    command: php artisan queue:work --sleep=3 --tries=3 --max-time=3600
+    volumes:
+      - ./:/var/www
+    depends_on:
+      - mysql
+      - redis
+    networks:
+      - hotel-crm-network
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'queue:work' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Scheduler (Laravel Scheduler / Cron)
+  scheduler:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    container_name: hotel-crm-scheduler
+    restart: unless-stopped
+    command: >
+      sh -c "echo '* * * * * php /var/www/artisan schedule:run >> /dev/null 2>&1' >> /etc/crontabs/root && cron -f"
+    volumes:
+      - ./:/var/www
+    depends_on:
+      - mysql
+      - redis
+    networks:
+      - hotel-crm-network
+
+  # Laravel Reverb WebSocket Server
+  reverb:
+    build:
+      context: .
+      dockerfile: docker/reverb/Dockerfile
+    container_name: hotel-crm-reverb
+    restart: unless-stopped
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    environment:
+      - REVERB_SERVER=reverb
+      - REVERB_HOST=0.0.0.0
+      - REVERB_PORT=8080
+      - REVERB_SCHEME=${REVERB_SCHEME:-ws}
+      - REVERB_APP_KEY=${REVERB_APP_KEY:-hotel-crm-key}
+      - REVERB_APP_ID=${REVERB_APP_ID:-hotel-crm}
+      - REVERB_APP_SECRET=${REVERB_APP_SECRET:-hotel-crm-secret}
+      - REVERB_ENABLED=${REVERB_ENABLED:-true}
+    volumes:
+      - ./:/var/www
+    ports:
+      - "${REVERB_PORT:-8080}:8080"
+    depends_on:
+      - redis
+    networks:
+      - hotel-crm-network
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'reverb:start' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Node.js for Frontend Build (optional, for CI/CD)
+  node:
+    image: node:20-alpine
+    container_name: hotel-crm-node
+    working_dir: /var/www
+    volumes:
+      - ./:/var/www
+    networks:
+      - hotel-crm-network
+    profiles:
+      - node
+
+networks:
+  hotel-crm-network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
